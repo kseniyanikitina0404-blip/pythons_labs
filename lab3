@@ -1,0 +1,169 @@
+import pandas as pd
+import numpy as np
+import os
+import time
+import json
+pd.set_option('display.max_columns', None)
+pd.set_option('display.width', 1000)
+def print_header(title):
+    print(f"\n{'=' * 20} {title} {'=' * 20}")
+print_header("ЗАДАЧА 1: Создание DataFrame")
+np.random.seed(42)
+n_rows = 1000
+data = {
+    'id': range(1, n_rows + 1),
+    'name': [f'User_{i}' for i in range(1, n_rows + 1)],
+    'age': np.random.randint(20, 65, n_rows),
+    'salary': np.random.randint(40000, 150000, n_rows),
+    'department': np.random.choice(['IT', 'HR', 'Finance', 'Sales'], n_rows),
+    'hiredate': pd.date_range(start='2015-01-01', periods=n_rows, freq='D'),
+    'is_active': np.random.choice([True, False], n_rows)
+}
+df = pd.DataFrame(data)
+print(df.head(3))
+print(f"...\nВсего строк: {len(df)}")
+print_header("ЗАДАЧА 2: CSV")
+
+df.to_csv('data_with_index.csv')
+df.to_csv('data_no_index.csv', index=False)
+
+df_csv = pd.read_csv('data_no_index.csv')
+print("2.2 Типы данных после чтения обычного CSV:")
+print(df_csv.dtypes)
+
+size_with_idx = os.path.getsize('data_with_index.csv') / 1024
+size_without_idx = os.path.getsize('data_no_index.csv') / 1024
+print(f"\n2.3 Размер с индексом: {size_with_idx:.1f} КБ")
+print(f"    Размер без индекса: {size_without_idx:.1f} КБ")
+
+start_t = time.perf_counter()
+df_optimized = pd.read_csv(
+    'data_no_index.csv',
+    dtype={'id': 'int32', 'age': 'int8'},
+    parse_dates=['hiredate'],
+    usecols=['id', 'name', 'salary', 'hiredate']
+)
+end_t = time.perf_counter()
+print(f"\n2.4 Время чтения с параметрами (dtype, parse_dates, usecols): {end_t - start_t:.4f} сек")
+print("    Типы данных после оптимизированного чтения:")
+print(df_optimized.dtypes)
+
+print_header("ЗАДАЧА 3: JSON и вложенность")
+df_json_src = pd.DataFrame({
+    'id': [1, 2, 3],
+    'name': ['Alice', 'Bob', 'Charlie'],
+    'skills': [['Python', 'SQL'], ['Java', 'C++'], ['Python', 'R', 'Tableau']]
+})
+print("3.1 Исходный DF с вложенностью:")
+print(df_json_src)
+
+orientations = ['records', 'columns', 'index', 'split']
+for orient in orientations:
+    filename = f'data_{orient}.json'
+    df_json_src.to_json(filename, orient=orient, indent=2)
+
+print("\n3.3 Размеры файлов JSON:")
+for orient in orientations:
+    size = os.path.getsize(f'data_{orient}.json')
+    print(f"    {orient}: {size} байт")
+
+with open('data_records.json', 'r') as f:
+    data_records = json.load(f)
+
+df_normalized = pd.json_normalize(data_records, 'skills', ['id', 'name'])
+print("\n3.4 Результат json_normalize (каждый навык - отдельная строка):")
+print(df_normalized)
+
+print_header("ЗАДАЧА 4: Parquet (Колоночный формат)")
+try:
+    df.to_parquet('data_snappy.parquet', compression='snappy')
+    df.to_parquet('data_gzip.parquet', compression='gzip')
+    df.to_parquet('data_brotli.parquet', compression='brotli')
+except Exception as e:
+    print(f"Примечание: Один из алгоритмов не поддерживается (вероятно brotli). Ошибка: {e}")
+
+print("4.2 Сравнение размеров:")
+print(f"    CSV (без индекса): {os.path.getsize('data_no_index.csv') / 1024:.1f} КБ")
+print(f"    Parquet (snappy):  {os.path.getsize('data_snappy.parquet') / 1024:.1f} КБ")
+
+start_t = time.perf_counter()
+_ = pd.read_csv('data_no_index.csv')
+csv_time = time.perf_counter() - start_t
+
+start_t = time.perf_counter()
+_ = pd.read_parquet('data_snappy.parquet')
+parquet_time = time.perf_counter() - start_t
+
+print(f"\n4.3 Время чтения:")
+print(f"    CSV: {csv_time:.4f} сек")
+print(f"    Parquet: {parquet_time:.4f} сек")
+
+start_t = time.perf_counter()
+df_pruned = pd.read_parquet('data_snappy.parquet', columns=['id', 'salary'])
+pruning_time = time.perf_counter() - start_t
+print(f"\n4.4 Чтение только 2 столбцов из Parquet: {pruning_time:.4f} сек")
+
+print("\n4.5 Типы данных после чтения Parquet (сохранились идеально!):")
+print(pd.read_parquet('data_snappy.parquet').dtypes)
+
+print_header("ЗАДАЧА 5: HDF5 (Иерархический формат)")
+
+df_agg = df.groupby('department')['salary'].mean().reset_index()
+
+with pd.HDFStore('data.h5', mode='w') as store:
+    store.put('main_data', df, format='table')
+    store.put('aggregated', df_agg, format='table')
+
+df_main_h5 = pd.read_hdf('data.h5', key='main_data')
+print("5.2 Прочитан 'main_data', первые 2 строки:")
+print(df_main_h5.head(2))
+
+print("\n5.3 Fixed - быстрее пишет, но нельзя делать запросы. Table - медленнее, но поддерживает where.")
+
+start_t = time.perf_counter()
+df_query = pd.read_hdf('data.h5', key='main_data', where='salary > 140000')
+query_time = time.perf_counter() - start_t
+print(f"\n5.4 Результат запроса (salary > 140000) за {query_time:.4f} сек:")
+print(df_query[['name', 'salary']])
+
+print(f"\n5.5 Размер HDF5: {os.path.getsize('data.h5') / 1024:.1f} КБ")
+print(f"    Размер CSV:  {os.path.getsize('data_no_index.csv') / 1024:.1f} КБ")
+
+print_header("ЗАДАЧА 6: Итоговая таблица")
+metrics = []
+
+t_w = time.perf_counter();
+df.to_csv('test.csv', index=False);
+w_csv = time.perf_counter() - t_w
+t_r = time.perf_counter();
+pd.read_csv('test.csv');
+r_csv = time.perf_counter() - t_r
+metrics.append({'Формат': 'CSV', 'Размер (КБ)': os.path.getsize('test.csv') / 1024, 'Время записи (с)': w_csv,
+                'Время чтения (с)': r_csv})
+
+t_w = time.perf_counter();
+df.to_parquet('test.parquet');
+w_pq = time.perf_counter() - t_w
+t_r = time.perf_counter();
+pd.read_parquet('test.parquet');
+r_pq = time.perf_counter() - t_r
+metrics.append({'Формат': 'Parquet', 'Размер (КБ)': os.path.getsize('test.parquet') / 1024, 'Время записи (с)': w_pq,
+                'Время чтения (с)': r_pq})
+
+t_w = time.perf_counter();
+df.to_hdf('test.h5', key='df', mode='w');
+w_h5 = time.perf_counter() - t_w
+t_r = time.perf_counter();
+pd.read_hdf('test.h5', key='df');
+r_h5 = time.perf_counter() - t_r
+metrics.append({'Формат': 'HDF5', 'Размер (КБ)': os.path.getsize('test.h5') / 1024, 'Время записи (с)': w_h5,
+                'Время чтения (с)': r_h5})
+
+df_report = pd.DataFrame(metrics)
+print(df_report.to_string(index=False))
+
+print("\n--- ОТВЕТЫ НА ВОПРОСЫ (6.3) ---")
+print("1. Для аналитики: Parquet. (Быстрое чтение, мало весит, поддерживает чтение только нужных столбцов).")
+print("2. Для обмена данными: CSV или JSON. (Универсальны, открываются в Excel и любом языке программирования).")
+print(
+    "3. Для научных расчетов: HDF5. (Иерархическая структура, позволяет хранить огромные массивы и делать запросы без загрузки ОЗУ).")
