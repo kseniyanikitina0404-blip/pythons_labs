@@ -1,0 +1,168 @@
+import sqlite3
+import pandas as pd
+import numpy as np
+import time
+import os
+from sqlalchemy import create_engine, text
+import duckdb
+
+print("ЗАДАЧА 1: Работа с чистым SQLite")
+if not os.path.exists('SQL.txt'):
+    print("ОШИБКА: Файл SQL.txt не найден в папке проекта!")
+    print("Создайте его и вставьте туда SQL-код.")
+else:
+    conn = sqlite3.connect('test.db')
+    cursor = conn.cursor()
+    with open('SQL.txt', 'r', encoding='utf-8') as f:
+        cursor.executescript(f.read())
+    conn.commit()
+    print("1.2 Версия SQLite:", sqlite3.sqlite_version)
+    cursor.execute("UPDATE Teacher SET Experience = ABS(RANDOM() % 20) + 1")
+    conn.commit()
+    print("1.3 Опыт работы проставлен.")
+    print("\n--- 1.4A Данные по школе ---")
+    cursor.execute("SELECT * FROM School")
+    for row in cursor.fetchall():
+        print(f"ID школы: {row[0]}, Название: {row[1]}, Мест: {row[2]}")
+    print("\n--- 1.4Б Данные по учителю ---")
+    query_join = """
+    SELECT t.Teacher_Id, t.Teacher_Name, t.School_Id, s.School_Name, 
+           t.Joining_Date, t.Speciality, t.Salary, t.Experience
+    FROM Teacher t
+    JOIN School s ON t.School_Id = s.School_Id
+    """
+    cursor.execute(query_join)
+    for row in cursor.fetchall():
+        print(f"ID: {row[0]}, Имя: {row[1]}, ID Школы: {row[2]}, Школа: {row[3]}, "
+              f"Дата: {row[4]}, Спец: {row[5]}, ЗП: {row[6]}, Опыт: {row[7]}")
+    conn.close()
+    
+print("ЗАДАЧА 2: Pandas + SQLite")
+conn = sqlite3.connect('Students.db')
+try:
+    df_students = pd.read_sql("SELECT * FROM Students", conn)
+except pd.errors.DatabaseError:
+    print("Таблица Students не найдена. Создаю тестовую...")
+    df_students = pd.DataFrame({'Student_Id': [1, 2], 'Student_Name': ['Иван', 'Мария']})
+    df_students.to_sql('Students', conn, index=False)
+new_students = pd.DataFrame({
+    'Student_Id': [101, 102, 103],
+    'Student_Name': ['Алексей', 'Елена', 'Дмитрий']
+})
+new_students.to_sql('Students', conn, if_exists='append', index=False)
+cursor = conn.cursor()
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS Cars (
+    Car TEXT NOT NULL,
+    Student_Id INTEGER
+)
+""")
+cars_data = [('Toyota', 101), ('BMW', 102), ('Audi', 103)]
+cursor.executemany("INSERT INTO Cars (Car, Student_Id) VALUES (?, ?)", cars_data)
+conn.commit()
+query = "SELECT s.Student_Name, c.Car FROM Students s JOIN Cars c ON s.Student_Id = c.Student_Id"
+df_task2 = pd.read_sql(query, conn)
+print("2.6 Студенты и их машины:\n", df_task2)
+
+df_task2.to_excel('task2.xlsx', index=False)
+print("Данные сохранены в task2.xlsx")
+conn.close()
+
+print("ЗАДАЧА 3: SQLAlchemy")
+engine = create_engine('sqlite:///lab.db')
+df_emp = pd.DataFrame({
+    'id': range(1, 101),
+    'name': [f'Employee_{i}' for i in range(1, 101)],
+    'department': np.random.choice(['IT', 'HR', 'Sales'], 100),
+    'salary': np.random.randint(40000, 120000, 100),
+    'hire_date': pd.date_range('2020-01-01', periods=100)
+})
+df_emp.to_sql('employees', engine, if_exists='replace', index=False)
+print("3.3 Таблица employees создана и заполнена.")
+df_table = pd.read_sql_table('employees', engine)
+df_query = pd.read_sql_query(text("SELECT * FROM employees"), engine)
+print(f"3.4 Прочитано через table: {len(df_table)}, через query: {len(df_query)}")
+
+print("ЗАДАЧА 4: Фильтрация в SQL vs Pandas")
+query_safe = text("SELECT * FROM employees WHERE department = :dept AND salary > :min_sal")
+df_filtered_sql = pd.read_sql_query(query_safe, engine, params={'dept': 'IT', 'min_sal': 60000})
+print("4.1 Отфильтровано в SQL:\n", df_filtered_sql.head(3))
+
+start = time.perf_counter()
+df_all = pd.read_sql_table('employees', engine)
+_ = df_all[(df_all['department'] == 'IT') & (df_all['salary'] > 60000)]
+t_pd = time.perf_counter() - start
+
+start = time.perf_counter()
+_ = pd.read_sql_query(query_safe, engine, params={'dept': 'IT', 'min_sal': 60000})
+t_sql = time.perf_counter() - start
+
+print(f"\n4.3 Время Pandas-фильтрации: {t_pd:.6f} сек")
+print(f"4.3 Время SQL-фильтрации: {t_sql:.6f} сек")
+
+print("ЗАДАЧА 5: Таблица на 2 000 000 строк")
+print("Создаем таблицу events (может занять 1-2 минуты)...")
+conn_sql = engine.raw_connection()
+cursor = conn_sql.cursor()
+cursor.execute("DROP TABLE IF EXISTS events")
+cursor.execute("CREATE TABLE events (id INTEGER, val FLOAT)")
+
+for i in range(0, 2000000, 100000):
+    data = [(j, np.random.rand()) for j in range(i, i + 100000)]
+    cursor.executemany("INSERT INTO events (id, val) VALUES (?, ?)", data)
+conn_sql.commit()
+print("5.1 Таблица создана.")
+
+start = time.perf_counter()
+df_all_events = pd.read_sql("SELECT * FROM events", engine)
+print(f"5.2 Прочитано целиком за {time.perf_counter() - start:.2f} сек")
+del df_all_events
+
+start = time.perf_counter()
+total_val = 0
+for chunk in pd.read_sql("SELECT val FROM events", engine, chunksize=100000):
+    total_val += chunk['val'].sum()
+print(f"5.3 Агрегация чанками за {time.perf_counter() - start:.2f} сек")
+start = time.perf_counter()
+sql_res = pd.read_sql("SELECT SUM(val) as total FROM events", engine)
+print(f"5.4 Агрегация в SQL за {time.perf_counter() - start:.4f} сек")
+
+print("ЗАДАЧА 6: Скорость записи в БД")
+df_big = pd.DataFrame({'id': range(200000), 'val': np.random.rand(200000)})
+start = time.perf_counter()
+df_big.head(10000).to_sql('speed_default', engine, if_exists='replace') # Берем 10к, чтобы не ждать вечность
+print(f"6.2 Запись по умолчанию (10к строк): {time.perf_counter() - start:.2f} сек")
+start = time.perf_counter()
+df_big.to_sql('speed_multi', engine, if_exists='replace', method='multi', chunksize=10000)
+print(f"6.2 Запись method='multi' (200к строк): {time.perf_counter() - start:.2f} сек")
+
+print("ЗАДАЧА 7: Явная схема и индексы")
+with engine.connect() as conn:
+    conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS strict_table (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            amount REAL
+        )
+    """))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS idx_name ON strict_table(name)"))
+    conn.commit()
+    print("7.1 и 7.2 Таблица с PRIMARY KEY и индексом создана.")
+
+print("ЗАДАЧА 8: Аналитика через DuckDB")
+df_big.to_parquet('big_data.parquet')
+duck = duckdb.connect()
+query_duck = "SELECT COUNT(*) as total, AVG(val) as avg_val FROM read_parquet('big_data.parquet')"
+start = time.perf_counter()
+res_duck = duck.execute(query_duck).fetchdf()
+print(f"8.3 Результат DuckDB (за {time.perf_counter() - start:.4f} сек):\n", res_duck)
+
+print("ЗАДАЧА 9: ETL-пайплайн")
+df_ext = pd.read_sql("SELECT name, department, salary, hire_date FROM employees", engine)
+df_ext['hire_date'] = pd.to_datetime(df_ext['hire_date'])
+df_ext['tenure_days'] = (pd.to_datetime('today') - df_ext['hire_date']).dt.days
+df_ext['salary_cat'] = np.where(df_ext['salary'] > 80000, 'High', 'Low')
+df_ext.to_sql('employees_enriched', engine, if_exists='replace', index=False)
+print("9.3 ETL завершен. Результат в таблице employees_enriched.")
+print(df_ext.head(3))
+engine.dispose()
