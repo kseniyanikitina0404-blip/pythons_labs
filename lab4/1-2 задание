@@ -1,0 +1,76 @@
+import sqlite3
+import pandas as pd
+print("ЗАДАЧА 1: Работа с чистым SQLite")
+conn = sqlite3.connect('test.db')
+cursor = conn.cursor()
+
+with open('SQL.txt', 'r', encoding='utf-8') as f:
+    sql_script = f.read()
+cursor.executescript(sql_script)
+conn.commit()
+print("1.2 Версия SQLite:", sqlite3.sqlite_version)
+cursor.execute("UPDATE Teacher SET Experience = ABS(RANDOM() % 20) + 1")
+conn.commit()
+
+print("\n 1.4A Данные по школе ")
+cursor.execute("SELECT * FROM School")
+for row in cursor.fetchall():
+    print(f"ID школы: {row[0]}, Название школы: {row[1]}, Количество мест: {row[2]}")
+
+print("\n 1.4Б Данные по учителю")
+query_join = """
+SELECT t.Teacher_Id, t.Teacher_Name, t.School_Id, s.School_Name, 
+       t.Joining_Date, t.Speciality, t.Salary, t.Experience
+FROM Teacher t
+JOIN School s ON t.School_Id = s.School_Id
+"""
+cursor.execute(query_join)
+for row in cursor.fetchall():
+    print(f"ID Учителя: {row[0]}, Имя учителя: {row[1]}, ID школы: {row[2]}, Название школы: {row[3]}, "
+          f"Дата начала работы: {row[4]}, Специализация: {row[5]}, Зарплата: {row[6]}, Опыт работы: {row[7]}")
+conn.close()
+print("ЗАДАЧА 2: Pandas + SQLite (Students)")
+try:
+    conn = sqlite3.connect('Students.db')
+except Exception as e:
+    print(f"Файл Students.db не найден или недоступен: {e}")
+try:
+    df_students = pd.read_sql("SELECT * FROM Students", conn)
+except pd.errors.DatabaseError:
+    print("Таблица Students не найдена. Создаю тестовую...")
+    df_students = pd.DataFrame({'Student_Id': [1, 2], 'Student_Name': ['Иван', 'Мария']})
+    df_students.to_sql('Students', conn, index=False)
+
+print("Исходные студенты:\n", df_students)
+new_students = pd.DataFrame({
+    'Student_Id': [101, 102, 103],
+    'Student_Name': ['Алексей', 'Елена', 'Дмитрий']
+})
+new_students.to_sql('Students', conn, if_exists='append', index=False)
+print("\nСтуденты после добавления 3-х новых:")
+cursor = conn.cursor()
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS Cars (
+    Car TEXT NOT NULL,
+    Student_Id INTEGER,
+    FOREIGN KEY(Student_Id) REFERENCES Students(Student_Id)
+)
+""")
+cars_data = [
+    ('Toyota Camry', 101),
+    ('BMW X5', 102),
+    ('Audi A4', 103)
+]
+cursor.executemany("INSERT INTO Cars (Car, Student_Id) VALUES (?, ?)", cars_data)
+conn.commit()
+
+query = """
+SELECT s.Student_Name, c.Car
+FROM Students s
+JOIN Cars c ON s.Student_Id = c.Student_Id
+"""
+df_task2 = pd.read_sql(query, conn)
+print("\nСтуденты и их машины:\n", df_task2)
+df_task2.to_excel('task2.xlsx', index=False)
+print("Данные сохранены в task2.xlsx")
+conn.close()
