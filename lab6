@@ -1,0 +1,122 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
+import seaborn as sns
+import plotly.express as px
+import plotly.graph_objects as go
+plt.rcParams['font.family'] = 'DejaVu Sans'
+plt.rcParams['axes.unicode_minus'] = False
+print("ЗАДАЧА 1: Подготовка данных")
+np.random.seed(42)
+N = 365
+dates = pd.date_range('2023-01-01', periods=N, freq='D')
+channels = ['organic', 'ads', 'email', 'social']
+regions = ['North', 'South', 'East', 'West']
+
+df = pd.DataFrame({
+    'date': np.random.choice(dates, 1000),
+    'revenue': np.random.uniform(1000, 10000, 1000),
+    'users': np.random.randint(50, 500, 1000),
+    'conversion': np.random.uniform(0.01, 0.15, 1000),
+    'channel': np.random.choice(channels, 1000),
+    'region': np.random.choice(regions, 1000)
+})
+
+df = df.sort_values('date').reset_index(drop=True)
+print("1.1 DataFrame создан. Размер:", df.shape)
+print(df.head())
+
+print("ЗАДАЧА 2: Matplotlib")
+fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+axes[0].plot(df['date'], df['revenue'], color='blue', alpha=0.6)
+axes[0].set_title('Revenue по времени')
+axes[0].set_xlabel('Дата')
+axes[0].set_ylabel('Revenue')
+
+axes[1].hist(df['conversion'], bins=30, color='green', alpha=0.7)
+axes[1].set_title('Гистограмма Conversion')
+axes[1].set_xlabel('Conversion')
+axes[1].set_ylabel('Частота')
+
+axes[2].scatter(df['users'], df['revenue'], alpha=0.5, color='red')
+axes[2].set_title('Scatter: Users vs Revenue')
+axes[2].set_xlabel('Users')
+axes[2].set_ylabel('Revenue')
+
+plt.tight_layout()
+plt.savefig('task2_subplots.png')
+plt.show()
+
+print("ЗАДАЧА 3: Продвинутый Matplotlib")
+df_daily = df.groupby('date')[['revenue', 'users']].sum().reset_index()
+
+fig, ax1 = plt.subplots(figsize=(12, 6))
+
+color1 = 'tab:blue'
+ax1.set_xlabel('Дата')
+ax1.set_ylabel('Revenue', color=color1)
+ax1.plot(df_daily['date'], df_daily['revenue'], color=color1)
+ax1.tick_params(axis='y', labelcolor=color1)
+
+ax2 = ax1.twinx()
+color2 = 'tab:red'
+ax2.set_ylabel('Users', color=color2)
+ax2.plot(df_daily['date'], df_daily['users'], color=color2, linestyle='--')
+ax2.tick_params(axis='y', labelcolor=color2)
+
+max_rev_idx = df_daily['revenue'].idxmax()
+max_rev = df_daily.loc[max_rev_idx, 'revenue']
+max_date = df_daily.loc[max_rev_idx, 'date']
+
+ax1.annotate(f'Max Revenue: {max_rev:.0f}',
+             xy=(max_date, max_rev),
+             xytext=(max_date, max_rev * 1.2),
+             arrowprops=dict(facecolor='black', shrink=0.05),
+             fontsize=10, ha='center')
+
+plt.style.use('seaborn-v0_8-whitegrid')
+plt.title('Revenue и Users по времени (с аннотацией)')
+plt.savefig('task3_double_axis.png', dpi=150)
+plt.savefig('task3_double_axis.svg', dpi=150)
+plt.show()
+
+print("ЗАДАЧА 4: Seaborn")
+sns.set_theme(style="whitegrid")
+fig, axes = plt.subplots(1, 2, figsize=(18, 5))
+
+sns.histplot(data=df, x='conversion', hue='channel', kde=True, ax=axes[0], palette='Set1')
+axes[0].set_title('Распределение Conversion по каналам (KDE)')
+
+sns.boxplot(data=df, x='region', y='revenue', hue='channel', ax=axes[1], palette='Set2')
+axes[1].set_title('Boxplot Revenue по Region и Channel')
+axes[1].legend_.remove()
+
+plt.tight_layout()
+plt.savefig('task4_distributions.png')
+plt.show()
+
+plt.figure(figsize=(10, 6))
+sns.violinplot(data=df, x='region', y='conversion', palette='Pastel1')
+plt.title('Violinplot Conversion по Region')
+plt.savefig('task4_violin.png')
+plt.show()
+
+print("ЗАДАЧА 6: Plotly")
+df_line = df.groupby(['date', 'channel'])['revenue'].mean().reset_index()
+
+fig1 = px.line(df_line, x='date', y='revenue', color='channel',
+               title='Revenue по каналам (интерактивный)',
+               hover_data={'revenue': ':.2f', 'channel': True})
+fig1.write_html('plotly_line.html')
+fig1.show()
+fig2 = px.scatter(df, x='revenue', y='conversion', size='users', color='region',
+                  hover_data=['channel', 'users'],
+                  title='Scatter: Revenue vs Conversion (размер = Users, цвет = Region)')
+fig2.show()
+
+df['week'] = df['date'].dt.isocalendar().week.astype(str)
+fig3 = px.scatter(df, x='revenue', y='conversion', color='region',
+                  animation_frame='week', size='users',
+                  title='Анимированный Scatter (по неделям)')
+fig3.show()
